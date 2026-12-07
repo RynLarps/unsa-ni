@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unsa Ni? — Bisaya, Tagalog, or English</title>
+<style>
+  :root {
+    --bg: #fafaf8; --fg: #1d1f21; --dim: #6b7075; --line: #e3e3df; --card: #fff;
+    --ceb: #2f8f8f; --tgl: #d9822b; --eng: #4a6fd1;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14171a; --fg: #e9ecef; --dim: #9aa1a8; --line: #2a2f34; --card: #1b1f23; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 560px; margin: 0 auto; padding: 48px 20px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { color: var(--dim); margin: 0 0 24px; }
+  textarea {
+    width: 100%; min-height: 96px; resize: vertical; padding: 12px 14px;
+    font: inherit; color: var(--fg); background: var(--card);
+    border: 1px solid var(--line); border-radius: 10px; outline: none;
+  }
+  textarea:focus { border-color: var(--dim); }
+  .examples { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 28px; align-items: center; }
+  .examples span { color: var(--dim); font-size: 14px; margin-right: 2px; }
+  .examples button {
+    font: inherit; font-size: 14px; color: var(--fg); background: transparent;
+    border: 1px solid var(--line); border-radius: 999px; padding: 3px 11px; cursor: pointer;
+  }
+  .examples button:hover { border-color: var(--dim); }
+  .verdict { font-size: 20px; font-weight: 600; min-height: 30px; margin-bottom: 4px; }
+  .note { color: var(--dim); font-size: 14px; min-height: 21px; margin-bottom: 16px; }
+  .row { display: grid; grid-template-columns: 72px 1fr 48px; gap: 12px; align-items: center; margin: 10px 0; }
+  .row .label { font-size: 15px; }
+  .track { height: 10px; background: var(--line); border-radius: 999px; overflow: hidden; }
+  .bar { height: 100%; width: 0; border-radius: 999px; transition: width 0.25s ease; }
+  .pct { text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); font-size: 14px; }
+  footer { margin-top: 40px; color: var(--dim); font-size: 13px; }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Unsa Ni?</h1>
+  <p class="sub">Type a short text and I'll guess if it's Bisaya, Tagalog, or English.</p>
+
+  <textarea id="text" placeholder="Try “asa ka?” or “saan ka na”" autofocus></textarea>
+
+  <div class="examples" id="examples">
+    <span>Examples:</span>
+  </div>
+
+  <div class="verdict" id="verdict"></div>
+  <div class="note" id="note">Loading the model…</div>
+
+  <div id="bars"></div>
+
+  <footer>
+    Runs fully in your browser. Trained on sentences from
+    <a href="https://tatoeba.org">Tatoeba</a> and Wikipedia.
+    It's a small model, so short or slangy texts can trip it up.
+  </footer>
+</main>
+
+<script type="module">
+  import { makeGuesser } from "./guess.js";
+
+  const NAMES = { ceb: "Bisaya", tgl: "Tagalog", eng: "English" };
+  const EXAMPLES = [
+    "asa ka?", "saan ka na", "where r u", "lami kaayo ang pagkaon diri",
+    "pagod na ako sobra", "see you tomorrow", "kapoy kaayo ko karon bai",
+  ];
+
+  const $ = (id) => document.getElementById(id);
+  const model = await (await fetch("model.json")).json();
+  const guess = makeGuesser(model);
+
+  // bars, one per language
+  const bars = {};
+  for (const c of Object.keys(NAMES)) {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = `<div class="label">${NAMES[c]}</div>
+      <div class="track"><div class="bar" style="background: var(--${c})"></div></div>
+      <div class="pct">–</div>`;
+    $("bars").append(row);
+    bars[c] = { bar: row.querySelector(".bar"), pct: row.querySelector(".pct") };
+  }
+
+  for (const ex of EXAMPLES) {
+    const b = document.createElement("button");
+    b.textContent = ex;
+    b.onclick = () => { $("text").value = ex; update(); $("text").focus(); };
+    $("examples").append(b);
+  }
+
+  function update() {
+    const text = $("text").value.trim();
+    if (!text) {
+      $("verdict").textContent = "";
+      $("note").textContent = "Start typing to see a guess.";
+      for (const c in bars) { bars[c].bar.style.width = "0"; bars[c].pct.textContent = "–"; }
+      return;
+    }
+    const r = guess(text);
+    r.classes.forEach((c, k) => {
+      bars[c].bar.style.width = (r.probs[k] * 100).toFixed(1) + "%";
+      bars[c].pct.textContent = Math.round(r.probs[k] * 100) + "%";
+    });
+    const order = r.classes.map((c, k) => [c, r.probs[k]]).sort((a, b) => b[1] - a[1]);
+    const [[top, p], [second]] = order;
+
+    if (r.known === 0) {
+      $("verdict").textContent = "Not sure";
+      $("note").textContent = "I don't recognize any of these letters.";
+    } else if (r.mixed) {
+      const pair = [top, second].map((c) => NAMES[c]);
+      const mix = pair.includes("English") && pair.includes("Tagalog") ? "Taglish"
+        : pair.includes("English") && pair.includes("Bisaya") ? "Bisaya + English" : pair.join(" + ");
+      $("verdict").textContent = `Mixed? Maybe ${mix}`;
+      $("note").textContent = `${pair[0]} and ${pair[1]} scored close to each other.`;
+    } else {
+      $("verdict").textContent = NAMES[top];
+      $("note").textContent = p > 0.85 ? "Pretty sure." : p > 0.6 ? "Fairly sure." : "Just a guess.";
+    }
+  }
+
+  $("text").addEventListener("input", update);
+  update();
+</script>
+</body>
+</html>
